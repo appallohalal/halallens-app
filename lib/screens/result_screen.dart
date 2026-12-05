@@ -18,6 +18,7 @@ import '../services/saved_product_service.dart';
 
 import 'package:easy_localization/easy_localization.dart';
 import '../theme/app_fonts.dart';
+import '../utils/halal_certifier_helper.dart';
 
 class ResultScreen extends StatelessWidget {
   const ResultScreen({super.key});
@@ -967,14 +968,25 @@ class ResultScreen extends StatelessWidget {
     Product product,
     HalalResult result,
   ) {
-    final effectiveCertifier = (product.certifier != null && product.certifier!.trim().isNotEmpty)
+    final isHaramResult = result.overallStatus == HalalStatus.haram ||
+        result.haramIngredients.isNotEmpty ||
+        result.ingredientResults.any((i) => i.status == HalalStatus.haram);
+
+    final rawCertifier = (product.certifier != null && product.certifier!.trim().isNotEmpty)
         ? product.certifier!.trim()
         : (result.certifier != null && result.certifier!.trim().isNotEmpty)
             ? result.certifier!.trim()
             : null;
 
+    final effectiveCertifier = (!isHaramResult &&
+            (product.hasPackagingLogo || HalalCertifierHelper.isRealCertifierName(rawCertifier)))
+        ? rawCertifier
+        : null;
+
     final isOfficiallyVerified = product.verifiedOfficial || result.verifiedOfficial;
-    final hasCertifier = effectiveCertifier != null;
+    final hasCertifier = !isHaramResult &&
+        effectiveCertifier != null &&
+        HalalCertifierHelper.isRealCertifierName(effectiveCertifier);
     final hasModeratorNote = product.moderatorNote != null && product.moderatorNote!.trim().isNotEmpty;
     final verifiedDateStr = _formatDateFull(product.verifiedAt ?? product.verificationUpdatedAt);
     final proofUrl = product.certificateProofUrl;

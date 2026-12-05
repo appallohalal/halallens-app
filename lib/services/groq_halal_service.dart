@@ -5,6 +5,8 @@ import '../config/app_config.dart';
 import '../config/groq_config.dart';
 import '../models/halal_result.dart';
 import '../models/product.dart';
+import '../utils/halal_rules.dart';
+import '../utils/halal_certifier_helper.dart';
 import 'package:easy_localization/easy_localization.dart';
 
 /// AI-powered halal analysis service integrated with Admin Additives Dictionary.
@@ -180,6 +182,70 @@ class GroqHalalService {
     String language = 'English',
     String? barcode,
   }) async {
+    // 0. Deterministic pre-AI Haram rule for pork/swine keywords (before any AI call)
+    final parsedText = parsedIngredients
+        .map((p) => '${p.text} ${p.id}')
+        .join(' ');
+    final prePorkKeywords = HalalRulesHelper.detectPorkKeywords(
+      '$productName $ingredientsText $parsedText',
+    );
+    if (prePorkKeywords.isNotEmpty) {
+      final rawItems = ingredientsText
+          .split(RegExp(r'[,;]+'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final items = rawItems.isNotEmpty ? rawItems : [productName];
+      final ingResults = <IngredientResult>[];
+      final haramList = <String>[];
+      final doubtfulList = <String>[];
+
+      for (final item in items) {
+        final itemKw = HalalRulesHelper.detectPorkKeywords(item);
+        if (itemKw.isNotEmpty) {
+          ingResults.add(
+            IngredientResult(
+              ingredient: item,
+              status: HalalStatus.haram,
+              reason: HalalRulesHelper.porkHaramReason(language, itemKw),
+            ),
+          );
+          haramList.add(item);
+        } else {
+          ingResults.add(
+            IngredientResult(
+              ingredient: item,
+              status: HalalStatus.doubtful,
+              reason: HalalRulesHelper.doubtfulDefaultReason(language),
+            ),
+          );
+          doubtfulList.add(item);
+        }
+      }
+
+      if (haramList.isEmpty) {
+        ingResults.insert(
+          0,
+          IngredientResult(
+            ingredient: productName,
+            status: HalalStatus.haram,
+            reason: HalalRulesHelper.porkHaramReason(language, prePorkKeywords),
+          ),
+        );
+        haramList.add(productName);
+      }
+
+      return HalalResult(
+        overallStatus: HalalStatus.haram,
+        ingredientResults: ingResults,
+        haramIngredients: haramList,
+        doubtfulIngredients: doubtfulList,
+        halalIngredients: const [],
+        certifier: null,
+        isCertified: false,
+      );
+    }
+
     if (!isAvailable) return null;
 
     if (_adminAdditives.isEmpty) {
@@ -459,6 +525,7 @@ class GroqHalalService {
       statusCode: groqResponse.statusCode,
       status: groqResponse.statusCode == 200 ? 'SUCCESS' : 'ERROR',
       responseBody: groqResponse.body,
+      promptPreview: prompt,
     );
 
     if (groqResponse.statusCode != 200) return null;
@@ -479,6 +546,7 @@ class GroqHalalService {
     required int statusCode,
     required String status,
     required String responseBody,
+    String? promptPreview,
   }) async {
     try {
       int promptTokens = 0;
@@ -513,6 +581,13 @@ class GroqHalalService {
           'status_code': statusCode,
           'status': status,
           'error_message': errorMessage,
+          if (promptPreview != null)
+            'prompt_preview': promptPreview.length > 4000
+                ? promptPreview.substring(0, 4000)
+                : promptPreview,
+          'response_preview': responseBody.length > 4000
+              ? responseBody.substring(0, 4000)
+              : responseBody,
         }),
       );
     } catch (_) {}
@@ -648,10 +723,16 @@ Output JSON Structure (MANDATORY):
           final name = ing['name']?.toString() ?? 'general.unknown'.tr();
           final statusStr = ing['status']?.toString() ?? 'doubtful';
           final reason = ing['reason']?.toString() ?? 'result.no_reason'.tr();
-          final status = _parseStatus(statusStr);
+          final porkKw = HalalRulesHelper.detectPorkKeywords(name);
+          final status = porkKw.isNotEmpty
+              ? HalalStatus.haram
+              : _parseStatus(statusStr);
+          final finalReason = porkKw.isNotEmpty
+              ? HalalRulesHelper.porkHaramReason('en', porkKw)
+              : reason;
 
           ingredientResults.add(
-            IngredientResult(ingredient: name, status: status, reason: reason),
+            IngredientResult(ingredient: name, status: status, reason: finalReason),
           );
 
           switch (status) {
@@ -669,13 +750,13 @@ Output JSON Structure (MANDATORY):
       }
 
       final certRaw = data['certification_body']?.toString().trim();
-      final certifier = (certRaw != null && certRaw.isNotEmpty && certRaw != 'null')
+      final hasHaram = overallStatus == HalalStatus.haram || haramList.isNotEmpty;
+      final certifier = (!hasHaram && HalalCertifierHelper.isRealCertifierName(certRaw))
           ? certRaw
           : null;
-      final isCertified = data['certification_detected'] == true ||
-          (certifier != null && certifier.isNotEmpty);
+      final isCertified = !hasHaram && certifier != null && certifier.isNotEmpty;
 
-      HalalStatus finalStatus = overallStatus;
+      HalalStatus finalStatus = hasHaram ? HalalStatus.haram : overallStatus;
       if (isCertified &&
           finalStatus != HalalStatus.haram &&
           haramList.isEmpty) {
@@ -710,16 +791,16 @@ Output JSON Structure (MANDATORY):
   }
 
   HalalStatus _parseStatus(String status) {
-    switch (status.toLowerCase().trim()) {
-      case 'halal':
-        return HalalStatus.halal;
-      case 'haram':
-        return HalalStatus.haram;
-      case 'doubtful':
-      case 'mushbooh':
-      case 'questionable':
-      default:
-        return HalalStatus.doubtful;
+    final clean = status.toLowerCase().trim();
+    if (clean == 'haram' ||
+        clean.contains('haram') ||
+        clean.contains('non-halal') ||
+        clean.contains('not halal')) {
+      return HalalStatus.haram;
     }
+    if (clean == 'halal') {
+      return HalalStatus.halal;
+    }
+    return HalalStatus.doubtful;
   }
 }

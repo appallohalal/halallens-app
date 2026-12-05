@@ -172,20 +172,24 @@ class HalalCertifierHelper {
       }
     }
 
-    // Generic check for "halal" certified labels in OpenFoodFacts tags (e.g. en:halal)
-    if (labels != null) {
-      for (final l in labels) {
-        final clean = l.toLowerCase().trim();
-        if (clean == 'en:halal' ||
-            clean == 'fr:halal' ||
-            clean.contains('halal-certified') ||
-            clean.contains('certifie-halal')) {
-          return 'Organisme Halal Certifié';
-        }
-      }
-    }
-
     return null;
+  }
+
+  static bool isRealCertifierName(String? name) {
+    if (name == null) return false;
+    final clean = name.trim().toLowerCase();
+    if (clean.isEmpty || clean == 'null' || clean == 'none' || clean == 'unknown') {
+      return false;
+    }
+    if (clean == 'organisme halal certifié' ||
+        clean == 'organisme halal certifie' ||
+        clean == 'organisme reconnu' ||
+        clean == 'halal certified' ||
+        clean == 'certifié halal' ||
+        clean == 'certifie halal') {
+      return false;
+    }
+    return true;
   }
 }
 

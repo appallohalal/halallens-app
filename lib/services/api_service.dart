@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/product.dart';
 import '../config/app_config.dart';
+import '../utils/halal_certifier_helper.dart';
 import 'package:easy_localization/easy_localization.dart';
 
 /// Service responsible for fetching product data from Supabase `products` catalog first,
@@ -96,10 +97,17 @@ class ApiService {
                     ?.map((e) => e.toString())
                     .toList() ??
                 [];
-            final status = (p['manual_status'] ?? p['ai_status'])?.toString();
-            final explicitCert = p['certifier']?.toString();
-            final isCert = p['is_certified'] == true ||
-                (explicitCert != null && explicitCert.trim().isNotEmpty);
+            final isOverridden = p['is_overridden'] == true;
+            final manualRaw = p['manual_status']?.toString().trim();
+            final status = (isOverridden && manualRaw != null && manualRaw.isNotEmpty)
+                ? manualRaw
+                : null;
+            final rawCert = p['certifier']?.toString().trim();
+            final explicitCert = HalalCertifierHelper.isRealCertifierName(rawCert)
+                ? rawCert
+                : null;
+            final hasLogo = p['has_packaging_logo'] == true;
+            final isCert = hasLogo || explicitCert != null;
             final verifiedOfficial = p['verified_official'] == true;
             final certDetails = p['certification_details']?.toString();
             final alerts = (p['user_alerts'] as List<dynamic>?)
@@ -157,10 +165,14 @@ class ApiService {
                   ?.map((e) => e.toString())
                   .toList() ??
               [];
-          final explicitCert = (p['certifier'] ?? p['certification_body'] ?? p['certificationBody'])?.toString();
-          final isCert = p['isCertified'] == true ||
-              p['is_certified'] == true ||
-              (explicitCert != null && explicitCert.trim().isNotEmpty);
+          final rawCert = (p['certifier'] ?? p['certification_body'] ?? p['certificationBody'])?.toString().trim();
+          final explicitCert = HalalCertifierHelper.isRealCertifierName(rawCert)
+              ? rawCert
+              : null;
+          final hasLogo = p['hasPackagingLogo'] == true || p['has_packaging_logo'] == true;
+          final isCert = hasLogo || explicitCert != null;
+          final isOverridden = p['isOverridden'] == true || p['is_overridden'] == true;
+          final manualRaw = p['status']?.toString().trim();
           final verifiedOfficial = p['verifiedOfficial'] == true || p['verified_official'] == true;
           final certDetails = (p['certificationDetails'] ?? p['certification_details'])?.toString();
           final alerts = ((p['userAlerts'] ?? p['user_alerts']) as List<dynamic>?)
@@ -178,7 +190,9 @@ class ApiService {
             additives: additives,
             brands: p['brand']?.toString(),
             imageUrl: p['imageUrl']?.toString(),
-            manualStatus: p['status']?.toString(),
+            manualStatus: (isOverridden && manualRaw != null && manualRaw.isNotEmpty)
+                ? manualRaw
+                : null,
             moderatorNote: p['moderatorNote']?.toString(),
             certifier: explicitCert?.trim(),
             certificationStatus: (p['certificationStatus'] ?? p['certification_status'])?.toString(),

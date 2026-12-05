@@ -9,6 +9,7 @@ import '../services/product_community_service.dart';
 import '../services/groq_halal_service.dart';
 import '../services/history_service.dart';
 import '../models/history_item.dart';
+import '../utils/halal_certifier_helper.dart';
 import 'package:easy_localization/easy_localization.dart';
 
 /// State management provider for the scanner and product analysis flow.
@@ -105,8 +106,16 @@ class ScannerProvider extends ChangeNotifier {
         );
 
         if (aiResult != null && aiResult.ingredientResults.isNotEmpty) {
-          final cert = fetchedProduct.certifier ?? aiResult.certifier;
-          final isCert = fetchedProduct.isCertified || aiResult.isCertified;
+          final hasHaram = aiResult.overallStatus == HalalStatus.haram ||
+              aiResult.haramIngredients.isNotEmpty ||
+              overrideStatus == HalalStatus.haram;
+
+          final rawCert = fetchedProduct.certifier ?? aiResult.certifier;
+          final cert = (!hasHaram && HalalCertifierHelper.isRealCertifierName(rawCert))
+              ? rawCert
+              : null;
+          final isCert = !hasHaram &&
+              (fetchedProduct.hasPackagingLogo || (cert != null && cert.isNotEmpty));
           final isOfficial = fetchedProduct.verifiedOfficial || aiResult.verifiedOfficial;
 
           // Product Status Logic: A product featuring a recognized certification organization
@@ -117,7 +126,7 @@ class ScannerProvider extends ChangeNotifier {
           List<String> resolvedDoubtful = List.from(aiResult.doubtfulIngredients);
           List<String> resolvedHalal = List.from(aiResult.halalIngredients);
 
-          if ((isCert || (cert != null && cert.isNotEmpty)) &&
+          if (isCert &&
               overrideStatus == null &&
               resolvedStatus != HalalStatus.haram &&
               aiResult.haramIngredients.isEmpty) {
